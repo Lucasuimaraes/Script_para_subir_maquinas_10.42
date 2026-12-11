@@ -17,6 +17,21 @@ def ask_ip(prompt, network=None):
         except ValueError:
             print('Informe um IPv4 válido' + (' na rede ' + network if network else '') + '.')
 
+def select_target_network():
+    options = {
+        '1': ('10.40.0.0/24', '10.40.0.1'),
+        '2': ('10.42.0.0/24', '10.42.0.1'),
+    }
+    print('Redes de destino:')
+    print('  1) 10.40.0.0/24 — gateway 10.40.0.1')
+    print('  2) 10.42.0.0/24 — gateway 10.42.0.1')
+    while True:
+        choice = input('Em qual rede deseja colocar as máquinas? [1 ou 2]: ').strip()
+        if choice in options:
+            return options[choice]
+        print('Escolha 1 para 10.40 ou 2 para 10.42.')
+
+
 class Trust(paramiko.MissingHostKeyPolicy):
     def missing_host_key(self, client, hostname, key):
         fingerprint = base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip('=')
@@ -230,6 +245,7 @@ def main():
         qty = input('Quantas máquinas deseja configurar? [1 ou 2]: ').strip()
         if qty in ['1', '2']:
             break
+    target_network, gateway = select_target_network()
     ips = []
     while len(ips) < int(qty):
         ip = ask_ip(f'IP atual da máquina {len(ips)+1}: ')
@@ -238,8 +254,9 @@ def main():
         else:
             print('IP repetido.')
     password = getpass.getpass('Senha root das máquinas (usada só nesta execução): ')
-    print('Sondando 10.42.0.200–254 a partir do Mint...')
-    pool = [f'10.42.0.{n}' for n in range(200, 255)]
+    target_prefix = target_network.split('/')[0].rsplit('.', 1)[0]
+    print(f'Sondando {target_prefix}.200–254 a partir do Mint...')
+    pool = [f'{target_prefix}.{n}' for n in range(200, 255)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=12) as executor:
         candidates = [ip for ip, busy in zip(pool, executor.map(responds, pool)) if not busy and ip not in ips]
     if len(candidates) < len(ips):
@@ -257,7 +274,7 @@ def main():
             print('Escolha um dos candidatos ainda não utilizados.')
     print('\nPlano:')
     for old, new in zip(ips, destinations):
-        print(f'  {old} → {new}/24, interface eth1, gateway 10.42.0.1')
+        print(f'  {old} → {new}/24, interface eth1, gateway {gateway}')
     print('O script instalará pacotes, alterará aliases, GRUB e rede, e reiniciará cada máquina.')
     print('Após validar o novo IP, instalará o verificador teste_saude_ssd e rodará o modo consulta (sem stress). Os relatórios serão copiados para o Mint.')
     if input('Os IPs estão reservados fora do DHCP e posso aplicar? Digite CONFIGURAR: ').strip() != 'CONFIGURAR':
@@ -282,7 +299,7 @@ def main():
             print('Placa identificada:', info['interface'], 'MAC:', info['mac'])
             if responds(new):
                 raise RuntimeError('O IP escolhido passou a responder; abortando.')
-            output = execute(c, f'python3 {remote} apply {shlex.quote(old)} {shlex.quote(new)}', echo=True)
+            output = execute(c, f'python3 {remote} apply {shlex.quote(old)} {shlex.quote(new)} {shlex.quote(target_network)}', echo=True)
             if 'PRONTO_REINICIAR' not in output:
                 raise RuntimeError('Preparação não confirmada.')
             before = execute(c, 'cat /proc/sys/kernel/random/boot_id').strip()
@@ -307,9 +324,9 @@ def main():
                 if not any(a.get('local') == new and a.get('prefixlen') == 24 for d in addresses for a in d.get('addr_info', [])):
                     raise RuntimeError('IP/prefixo não confirmado.')
                 routes = json.loads(execute(client, 'ip -j -4 route show default', timeout=20))
-                if not any(r.get('gateway') == '10.42.0.1' and r.get('dev') == 'eth1' for r in routes):
+                if not any(r.get('gateway') == gateway and r.get('dev') == 'eth1' for r in routes):
                     raise RuntimeError('Gateway não confirmado.')
-                execute(client, 'arping -I eth1 -c 2 -w 4 10.42.0.1', timeout=15)
+                execute(client, f'arping -I eth1 -c 2 -w 4 {gateway}', timeout=15)
                 execute(client, 'getent ahostsv4 deb.debian.org', timeout=20)
                 execute(client, 'systemctl disable --now ironvox-rollback.service && rm /etc/systemd/system/ironvox-rollback.service && systemctl daemon-reload', timeout=30)
                 print(f'SUCESSO: {new} — SSH, MAC, IP, gateway e resolução DNS verificados.')
