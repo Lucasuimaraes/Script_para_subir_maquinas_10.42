@@ -6,26 +6,35 @@ P = pathlib.Path
 def run(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT)
 
-def prepare_repository_network(dev):
-    """Ensure the intended gateway and Debian DNS work before touching packages."""
+TARGET_GATEWAYS = {
+    '10.40.0.0/24': '10.40.0.1',
+    '10.42.0.0/24': '10.42.0.1',
+}
+
+
+def prepare_repository_network(dev, old_ip, target_network):
+    """Preserve current routing across subnets; use selected gateway when already on-net."""
     routes = json.loads(run('ip', '-j', '-4', 'route', 'show', 'default'))
     if len(routes) > 1:
         raise RuntimeError('Há várias rotas padrão; não é seguro escolher uma automaticamente.')
     current = routes[0] if routes else None
     if current and current.get('dev') != dev:
         raise RuntimeError('A rota padrão usa ' + str(current.get('dev')) + ', mas o SSH chegou por ' + dev + '.')
-    gateway = '10.42.0.1'
-    if not current or current.get('gateway') != gateway:
+    gateway = TARGET_GATEWAYS[target_network]
+    source_is_target_subnet = ipaddress.ip_address(old_ip) in ipaddress.ip_network(target_network)
+    if source_is_target_subnet and (not current or current.get('gateway') != gateway):
         print('Rota padrão atual: ' + str(current or 'ausente'), flush=True)
-        print('Testando gateway esperado ' + gateway + ' pela ' + dev + '.', flush=True)
-        # The target gateway is directly on the configured /24. Set the
-        # temporary route before DNS/APT, then write it persistently later.
+        print('Testando gateway escolhido ' + gateway + ' pela ' + dev + '.', flush=True)
         run('ip', 'route', 'replace', 'default', 'via', gateway, 'dev', dev)
         print('Rota temporária definida para ' + gateway + '.', flush=True)
+    elif not source_is_target_subnet:
+        if not current:
+            raise RuntimeError('Não há rota padrão para instalar os pacotes pela rede atual.')
+        print('Mantendo a rota atual durante a instalação; o gateway ' + gateway + ' será testado depois da mudança de IP.', flush=True)
     try:
         dns = run('getent', 'ahostsv4', 'deb.debian.org')
     except subprocess.CalledProcessError as exc:
-        raise RuntimeError('A rede ainda não resolve deb.debian.org pela rota ' + gateway + '. Verifique gateway e DNS antes de continuar.\n' + (exc.output or ''))
+        raise RuntimeError('A rede atual não resolve deb.debian.org. Verifique gateway e DNS antes de continuar.\n' + (exc.output or ''))
     if not dns.strip():
         raise RuntimeError('DNS não retornou endereços IPv4 para deb.debian.org.')
     print('DNS de deb.debian.org validado.', flush=True)
@@ -92,12 +101,16 @@ if mode == 'inspect':
     print(json.dumps(inspect(old)))
 elif mode == 'apply':
     new = str(ipaddress.IPv4Address(sys.argv[3]))
-    if not 200 <= int(new.split('.')[-1]) <= 254 or not new.startswith('10.42.0.'):
-        raise RuntimeError('IP fora da faixa permitida.')
+    target_network = sys.argv[4]
+    if target_network not in TARGET_GATEWAYS:
+        raise RuntimeError('Rede de destino não permitida.')
+    if ipaddress.ip_address(new) not in ipaddress.ip_network(target_network) or not 200 <= int(new.split('.')[-1]) <= 254:
+        raise RuntimeError('IP fora da faixa permitida para a rede escolhida.')
+    gateway = TARGET_GATEWAYS[target_network]
     info = inspect(old)
     os.environ['DEBIAN_FRONTEND'] = 'noninteractive'
     print('Verificando gateway e DNS antes do APT...', flush=True)
-    prepare_repository_network(info['interface'])
+    prepare_repository_network(info['interface'], old, target_network)
     update_package_indexes()
     print('Instalando pacotes básicos...', flush=True)
     subprocess.run(['apt-get', 'install', '-y', 'net-tools', 'nano'], check=True)
@@ -107,9 +120,11 @@ elif mode == 'apply':
         raise RuntimeError('O pacote iputils-arping foi solicitado, mas o comando arping não ficou disponível.')
     print('Testando o gateway e o IP escolhido por ARP...', flush=True)
     print(run('ethtool', '-i', info['interface']))
-    # ARP precisa alcançar diretamente a rede final pela mesma placa.
-    subprocess.run(['arping', '-I', info['interface'], '-c', '2', '-w', '4', '10.42.0.1'], check=True)
-    subprocess.run(['arping', '-D', '-I', info['interface'], '-c', '3', '-w', '5', new], check=True)
+    if ipaddress.ip_address(old) in ipaddress.ip_network(target_network):
+        subprocess.run(['arping', '-I', info['interface'], '-c', '2', '-w', '4', gateway], check=True)
+        subprocess.run(['arping', '-D', '-I', info['interface'], '-c', '3', '-w', '5', new], check=True)
+    else:
+        print('Máquina está em outra sub-rede; o Mint sondou o IP e o gateway será validado após o reboot.', flush=True)
     backup = P('/root/ironvox-backup-' + time.strftime('%Y%m%d-%H%M%S'))
     backup.mkdir(mode=0o700)
     paths = ['/etc/network/interfaces', '/etc/network/interfaces.d', '/etc/default/grub', '/root/.bashrc', '/etc/resolv.conf', '/etc/udev/rules.d/70-ironvox-net.rules']
@@ -169,7 +184,7 @@ if '--reboot' in __import__('sys').argv: subprocess.run(['systemctl', 'reboot'])
         for f in folder.iterdir():
             if f.is_file() or f.is_symlink(): f.unlink()
         P('/etc/network/interfaces').write_text('auto lo\niface lo inet loopback\n\nsource /etc/network/interfaces.d/*\n')
-        (folder / 'eth1').write_text('auto eth1\niface eth1 inet static\n    address ' + new + '/24\n    gateway 10.42.0.1\n')
+        (folder / 'eth1').write_text('auto eth1\niface eth1 inet static\n    address ' + new + '/24\n    gateway ' + gateway + '\n')
         run('ifquery', 'eth1')
         run('update-grub')
         run('update-initramfs', '-u')
