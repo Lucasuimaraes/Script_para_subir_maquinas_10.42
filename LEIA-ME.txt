@@ -1,4 +1,4 @@
-SUBIR MÁQUINAS DEBIAN 11 — REDE 10.42
+SUBIR MÁQUINAS DEBIAN 11 — REDES 10.40 E 10.42
 
 INSTALAÇÃO DIRETA PELO GITHUB
 
@@ -11,7 +11,7 @@ O comando baixa o instalador, abre uma nova janela de Terminal e inicia as pergu
 
 Quantas máquinas deseja configurar? [1 ou 2]:
 
-O instalador solicitará sua senha sudo para instalar dependências. Em seguida, informe a quantidade (1 ou 2), os IPs atuais das máquinas e a senha root quando solicitada. Confirme e reserve os IPs finais no DHCP/inventário antes de prosseguir; a sondagem por ping não garante que estejam livres.
+O instalador solicitará sua senha sudo para instalar dependências. Depois da quantidade de máquinas, escolha a rede de destino antes da sondagem: digite 1 para 10.40.0.0/24 (gateway 10.40.0.1) ou 2 para 10.42.0.0/24 (gateway 10.42.0.1). Para manter as máquinas em 10.40, escolha 1. Informe então os IPs atuais e a senha root. Reserve os IPs finais no DHCP/inventário; a sondagem não garante disponibilidade.
 
 Depois de aplicar a rede, o programa tenta acessar cada máquina pelo IP novo e executa a validação de saúde em modo consulta. O progresso aparece no Terminal. Os relatórios ficam em:
 
