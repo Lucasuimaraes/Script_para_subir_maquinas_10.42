@@ -1,10 +1,12 @@
-# Subir máquinas Debian 11 — rede 10.42
+# Subir máquinas Debian 11 — redes 10.40 e 10.42
 
 Copie o comando abaixo no Terminal do Linux Mint. Ele baixa o instalador direto do GitHub, abre uma nova janela de Terminal e inicia as perguntas para configurar 1 ou 2 máquinas. Não precisa baixar/extrair ZIP nem entrar em uma pasta específica. Execute como usuário normal, sem `sudo`.
 
 ```bash
 python3 -c "import urllib.request as u; open('/tmp/ironvox-10.42.sh','wb').write(u.urlopen('https://raw.githubusercontent.com/Lucasuimaraes/Script_para_subir_maquinas_10.42/main/instalar.sh').read())" && (x-terminal-emulator -e bash /tmp/ironvox-10.42.sh || bash /tmp/ironvox-10.42.sh)
 ```
+
+Antes de sondar IPs, ele perguntará a rede de destino: opção 1 para `10.40.0.0/24` (gateway `10.40.0.1`) ou opção 2 para `10.42.0.0/24` (gateway `10.42.0.1`). Escolha 1 para manter as máquinas em 10.40.
 
 O instalador pedirá a senha do computador para instalar os requisitos e, em seguida, apresentará a pergunta:
 
